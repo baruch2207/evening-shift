@@ -26,6 +26,11 @@
       attack: 0.03, decay: 0.15, sustain: 0.8, release: 0.1,
       vibDepth: 6, vibRate: 5.5, breath: 0.02, brightness: 5, detune: 0,
     },
+    sax: {
+      label: 'סקסופון', octave: 0, harmonics: [1, 0.7, 0.45, 0.5, 0.3, 0.2, 0.12, 0.08],
+      attack: 0.04, decay: 0.2, sustain: 0.85, release: 0.12,
+      vibDepth: 10, vibRate: 5, breath: 0.06, brightness: 6, detune: 0,
+    },
     piano: {
       label: 'פסנתר', octave: 0, harmonics: series(10, (k) => 1 / Math.pow(k, 1.4)),
       attack: 0.005, decay: 1.4, sustain: 0, release: 0.25,

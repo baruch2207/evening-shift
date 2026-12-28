@@ -3,8 +3,9 @@
   --text: #e6e8ee; --dim: #9097a6; --accent: #5ec2b7; --rec: #ef5350;
   --head-w: 250px;
 }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { height: 100%; margin: 0; }
+body { height: 100dvh; }
 body {
   display: flex; flex-direction: column; background: var(--bg); color: var(--text);
   font: 14px/1.4 system-ui, "Segoe UI", Arial, sans-serif;
@@ -60,7 +61,10 @@ main { flex: 1; display: flex; min-height: 0; }
 .head .vol { flex: 1; min-width: 0; }
 .head button.mute.on { background: #e0a340; border-color: #e0a340; }
 .head button.solo.on { background: #6fa8ff; border-color: #6fa8ff; }
-.lane { cursor: crosshair; background: #181b21; }
+.head button.real.on { background: #c79bf2; border-color: #c79bf2; color: #1a1024; }
+button:disabled { opacity: .35; cursor: default; }
+button:disabled:hover { border-color: var(--line); }
+.lane { cursor: crosshair; background: #181b21; touch-action: pan-x pan-y; }
 #playhead {
   position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; opacity: .85;
   pointer-events: none; z-index: 2; left: var(--head-w);
@@ -82,3 +86,22 @@ main { flex: 1; display: flex; min-height: 0; }
 
 #status { padding: 6px 14px; background: var(--panel); border-top: 1px solid var(--line); color: var(--dim); font-size: 13px; }
 #status.err { color: var(--rec); }
+
+/* phones and narrow windows */
+@media (max-width: 760px) {
+  :root { --head-w: 132px; }
+  .top { gap: 8px; padding: 6px 8px; }
+  .top h1, .spacer, #meter { display: none; }
+  .top #zoom { width: 70px; }
+  #time { font-size: 16px; min-width: 76px; }
+  button, .btn { min-height: 34px; }
+  input[type=number], input[type=text], select { font-size: 16px; }   /* avoids iOS zoom on focus */
+  main { flex-direction: column; }
+  #inspector { flex: 0 0 auto; max-height: 38dvh; border-right: 0; border-top: 1px solid var(--line); }
+  .head { padding: 5px 6px; }
+  .head .line { flex-wrap: wrap; }
+  .head select, .head .vol { flex-basis: 100%; }
+  .head button { min-height: 30px; flex: 1; }
+  .head .line:first-child button { flex: 0 0 auto; }
+  #status { font-size: 12px; padding: 5px 8px; }
+}

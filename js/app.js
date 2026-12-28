@@ -2,7 +2,8 @@
 (function () {
   'use strict';
   const $ = (s) => document.querySelector(s);
-  const HEAD_W = 250, LANE_H = 92, RULER_H = 24, STORE = 'evening-shift-daw';
+  let HEAD_W = 250;
+  const LANE_H = 92, RULER_H = 24, STORE = 'evening-shift-daw';
   const COLORS = ['#5ec2b7', '#f0a35e', '#8fa8ff', '#e57fb0', '#b6d36a', '#c79bf2'];
 
   // ---------- state ----------
@@ -10,7 +11,7 @@
     bpm: 100, tracks: [], selected: null, selNote: null,
     pos: 0, pps: 80, metro: false,
   };
-  const clips = new Map();   // track id -> [{t, buffer}] original recordings (session only)
+  const clips = new Map();   // track id -> [{t, buffer, feat, real: Map}] recordings (session only)
   const nodes = new Map();   // track id -> {gain, pan}
   let ctx = null, master = null;
   let session = null;        // playback session
@@ -21,7 +22,7 @@
     const id = uid++;
     return {
       id, name: 'רצועה ' + id, preset, inst: Synth.clonePreset(preset),
-      vol: 0.8, pan: 0, mute: false, solo: false, original: false, notes: [],
+      vol: 0.8, pan: 0, mute: false, solo: false, original: false, real: false, notes: [],
       color: COLORS[(id - 1) % COLORS.length],
     };
   }
@@ -101,6 +102,53 @@
     }
   }
 
+  // ---------- realistic (Magenta DDSP) mode ----------
+  const usesReal = (t) => !!t.real && Realistic.has(t.preset);
+  const realKey = (t) => t.preset + ':' + (t.inst.octave || 0);
+
+  // What a track plays: synth notes plus audio buffers (original and/or AI-converted recordings).
+  // Notes covered by a converted recording are replaced by it.
+  function sources(t) {
+    const buffers = [], covered = [];
+    for (const c of clips.get(t.id) || []) {
+      if (t.original) buffers.push({ t: c.t, buffer: c.buffer });
+      const real = usesReal(t) && c.real.get(realKey(t));
+      if (real) { buffers.push({ t: c.t, buffer: real }); covered.push(c); }
+    }
+    const notes = covered.length
+      ? t.notes.filter((n) => !covered.some((c) => n.t >= c.t - 0.05 && n.t < c.t + c.buffer.duration))
+      : t.notes;
+    return { notes, buffers };
+  }
+
+  let convQueue = Promise.resolve();
+  function convertTrack(t) {
+    if (!usesReal(t)) return;
+    convQueue = convQueue.then(async () => {
+      for (const c of clips.get(t.id) || []) {
+        const key = realKey(t);
+        if (!usesReal(t) || c.real.has(key)) continue;
+        try {
+          status('ממיר ל' + t.inst.label + ' ריאליסטי… (בפעם הראשונה מורידים את המודל, זה לוקח זמן)');
+          if (!c.feat) c.feat = await Realistic.features(c.buffer);
+          const y = await Realistic.synthesize(c.feat, t.preset, t.inst.octave);
+          // The model renders at the device rate; recover it from the length.
+          const est = y.length / c.buffer.duration;
+          const sr = [44100, 48000, ctx.sampleRate].sort((a, b) => Math.abs(a - est) - Math.abs(b - est))[0];
+          const buffer = ctx.createBuffer(1, y.length, sr);
+          buffer.getChannelData(0).set(y);
+          c.real.set(key, buffer);
+          status('ההמרה ל' + t.inst.label + ' ריאליסטי מוכנה. לחץ ▶ לשמיעה.');
+          renderLanes();
+        } catch (e) {
+          status('ההמרה הריאליסטית נכשלה: ' + e.message + ' — מנגן בסינתזה רגילה.', true);
+          return;
+        }
+      }
+    });
+    return convQueue;
+  }
+
   // ---------- transport ----------
   const playing = () => !!session;
   const currentPos = () => (session ? session.from + (ctx.currentTime - session.t0) : state.pos);
@@ -133,11 +181,11 @@
     const horizon = currentPos() + 0.25;
     const when = (p) => s.t0 + (p - s.from);
     for (const t of state.tracks) {
-      for (const n of t.notes) {
+      const src = sources(t);
+      for (const n of src.notes) {
         if (n.t >= s.next && n.t < horizon) Synth.voice(ctx, sessionBus(t), t.inst, n.m, when(n.t), n.d, n.v);
       }
-      if (!t.original) continue;
-      for (const c of clips.get(t.id) || []) {
+      for (const c of src.buffers) {
         const starts = c.t >= s.next && c.t < horizon;
         const running = s.first && c.t < s.from && c.t + c.buffer.duration > s.from;
         if (!starts && !running) continue;
@@ -286,13 +334,14 @@
       const buffer = ctx.createBuffer(1, samples.length, sr);
       buffer.getChannelData(0).set(samples);
       if (!clips.has(t.id)) clips.set(t.id, []);
-      clips.get(t.id).push({ t: at, buffer });
+      clips.get(t.id).push({ t: at, buffer, feat: null, real: new Map() });
       save();
       renderLanes();
       updatePlayhead();
       status(found.length
         ? 'זוהו ' + found.length + ' תווים → ' + t.inst.label + '. לחץ ▶ לשמיעה.'
         : 'לא זוהו תווים. נסה לשיר/לזמזם חזק וברור יותר, קרוב למיקרופון.', !found.length);
+      if (found.length) convertTrack(t);
     }, 30);
   }
 
@@ -322,14 +371,13 @@
       if (!g) continue;
       const chain = buildChain(off, comp, t);
       chain.gain.gain.value = g;
-      for (const n of t.notes) Synth.voice(off, chain.gain, t.inst, n.m, n.t + 0.05, n.d, n.v);
-      if (t.original) {
-        for (const c of clips.get(t.id) || []) {
-          const src = off.createBufferSource();
-          src.buffer = c.buffer;
-          src.connect(chain.gain);
-          src.start(c.t + 0.05);
-        }
+      const srcs = sources(t);
+      for (const n of srcs.notes) Synth.voice(off, chain.gain, t.inst, n.m, n.t + 0.05, n.d, n.v);
+      for (const c of srcs.buffers) {
+        const src = off.createBufferSource();
+        src.buffer = c.buffer;
+        src.connect(chain.gain);
+        src.start(c.t + 0.05);
       }
     }
     const buf = await off.startRendering();
@@ -396,7 +444,7 @@
       inst.onchange = () => {
         t.preset = inst.value;
         t.inst = Synth.clonePreset(t.preset);
-        save(); select(t.id); renderInspector(); preview(t);
+        save(); state.selected = t.id; renderTracks(); renderInspector(); preview(t); convertTrack(t);
       };
 
       const vol = el('input', { className: 'vol', type: 'range', min: 0, max: 1, step: 0.01, value: t.vol, title: 'עוצמה' });
@@ -406,17 +454,33 @@
         b.onclick = () => { t[key] = !t[key]; b.classList.toggle('on', t[key]); updateGains(); save(); };
         return b;
       };
+      const real = el('button', {
+        className: 'real' + (usesReal(t) ? ' on' : ''), textContent: 'AI', disabled: !Realistic.has(t.preset),
+        title: Realistic.has(t.preset)
+          ? 'צליל ריאליסטי: ההקלטה עצמה מומרת לכלי בעזרת Magenta DDSP'
+          : 'אין מודל ריאליסטי לכלי הזה (יש לחליל, כינור, חצוצרה וסקסופון)',
+      });
+      real.onclick = () => {
+        t.real = !t.real;
+        real.classList.toggle('on', t.real);
+        save(); renderLanes(); renderInspector();
+        if (t.real) {
+          ensureAudio();
+          if ((clips.get(t.id) || []).length) convertTrack(t);
+          else status('מצב AI פעיל: ההקלטה הבאה ברצועה תומר לצליל ריאליסטי של ' + t.inst.label + '.');
+        }
+      };
       const clear = el('button', { textContent: 'נקה', title: 'מחק את כל התווים וההקלטות ברצועה' });
-      clear.onclick = () => { t.notes = []; clips.delete(t.id); state.selNote = null; save(); renderLanes(); };
+      clear.onclick = () => { t.notes = []; clips.delete(t.id); state.selNote = null; save(); renderLanes(); renderInspector(); };
       const del = el('button', { textContent: '✕', title: 'מחק רצועה' });
       del.onclick = () => removeTrack(t.id);
 
       const head = el('div', { className: 'head', dir: 'rtl' },
         el('div', { className: 'line' }, name, del),
-        el('div', { className: 'line' }, inst, toggle('mute', 'M', 'mute', 'השתק'), toggle('solo', 'S', 'solo', 'סולו')),
+        el('div', { className: 'line' }, inst, real, toggle('mute', 'M', 'mute', 'השתק'), toggle('solo', 'S', 'solo', 'סולו')),
         el('div', { className: 'line' }, vol, toggle('orig', 'מקור', 'original', 'השמע גם את ההקלטה המקורית'), clear));
       head.style.borderLeftColor = t.color;
-      head.addEventListener('mousedown', () => select(t.id));
+      head.addEventListener('pointerdown', () => select(t.id));
 
       const lane = el('canvas', { className: 'lane' });
       lane.dataset.id = t.id;
@@ -439,6 +503,7 @@
   }
 
   function renderLanes() {
+    HEAD_W = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--head-w')) || 250;
     const len = viewLen(), w = Math.ceil(len * state.pps), beat = 60 / state.bpm;
     $('#content').style.width = HEAD_W + w + 'px';
 
@@ -467,7 +532,14 @@
       }
       // original-audio extents
       g.fillStyle = 'rgba(255,255,255,0.04)';
-      for (const c of clips.get(t.id) || []) g.fillRect(c.t * state.pps, 0, c.buffer.duration * state.pps, LANE_H);
+      for (const c of clips.get(t.id) || []) {
+        g.fillStyle = 'rgba(255,255,255,0.04)';
+        g.fillRect(c.t * state.pps, 0, c.buffer.duration * state.pps, LANE_H);
+        if (usesReal(t) && c.real.has(realKey(t))) {   // converted by the AI model
+          g.fillStyle = t.color;
+          g.fillRect(c.t * state.pps, 0, c.buffer.duration * state.pps, 3);
+        }
+      }
       // notes
       for (const n of t.notes) {
         const x = n.t * state.pps, y = (r.hi - n.m) * r.rowH;
@@ -489,11 +561,16 @@
     };
     const hit = (p) => t.notes.find((n) => p.m === n.m && p.time >= n.t && p.time <= n.t + Math.max(n.d, 4 / state.pps));
 
-    cv.addEventListener('mousedown', (e) => {
+    const setNote = (n) => { state.selNote = n || null; renderLanes(); renderInspector(); };
+    let pointer = 'mouse';
+
+    cv.addEventListener('pointerdown', (e) => {
+      pointer = e.pointerType;
+      if (pointer !== 'mouse') return;   // touch: taps are handled on click so the timeline can scroll
       select(t.id);
       const p = at(e), n = hit(p);
-      state.selNote = n || null;
-      if (!n) { setPos(p.time); renderLanes(); return; }
+      setNote(n);
+      if (!n) return setPos(p.time);
       preview(t, n.m);
       const start = { time: p.time, t: n.t, m: n.m, range: cv._range, top: cv.getBoundingClientRect().top };
       const move = (ev) => {
@@ -504,26 +581,41 @@
         renderLanes();
       };
       const up = () => {
-        window.removeEventListener('mousemove', move);
-        window.removeEventListener('mouseup', up);
-        t.notes.sort((a, b) => a.t - b.t);
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        t.notes.sort((x, y) => x.t - y.t);
         save();
       };
-      window.addEventListener('mousemove', move);
-      window.addEventListener('mouseup', up);
-      renderLanes();
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+
+    cv.addEventListener('click', (e) => {
+      if (pointer === 'mouse') return;
+      select(t.id);
+      const p = at(e);
+      // fingers are imprecise: accept the neighbouring pitch rows too
+      const n = hit(p) || hit({ time: p.time, m: p.m + 1 }) || hit({ time: p.time, m: p.m - 1 });
+      setNote(n);
+      if (n) preview(t, n.m);
+      else setPos(p.time);
     });
 
     cv.addEventListener('dblclick', (e) => {
+      if (pointer !== 'mouse') return;
       const p = at(e);
       if (hit(p)) return;
-      const n = { t: +p.time.toFixed(3), d: 30 / state.bpm, m: p.m, v: 0.8 };
-      t.notes.push(n);
-      t.notes.sort((a, b) => a.t - b.t);
-      state.selNote = n;
-      preview(t, n.m);
-      save(); renderLanes();
+      addNote(t, p.time, p.m);
     });
+  }
+
+  function addNote(t, time, m) {
+    const n = { t: +time.toFixed(3), d: 30 / state.bpm, m, v: 0.8 };
+    t.notes.push(n);
+    t.notes.sort((a, b) => a.t - b.t);
+    state.selNote = n;
+    preview(t, n.m);
+    save(); renderLanes(); renderInspector();
   }
 
   function preview(t, midi) {
@@ -590,11 +682,38 @@
     if (!t) return;
     box.append(el('h2', { textContent: 'הגדרת הכלי — ' + t.name }));
 
+    // note tools (work with touch as well as mouse)
+    const tools = el('div', { className: 'actions notes' });
+    const btn = (text, title, fn) => { const b = el('button', { textContent: text, title }); b.onclick = fn; tools.append(b); };
+    const n = t.notes.includes(state.selNote) ? state.selNote : null;
+    btn('+ תו', 'הוסף תו במיקום הסמן', () => {
+      const r = pitchRange(t);
+      addNote(t, state.pos, n ? n.m : Math.round((r.lo + r.hi) / 2));
+    });
+    if (n) {
+      const edit = (fn, sound) => () => { fn(); t.notes.sort((a, b) => a.t - b.t); save(); renderLanes(); if (sound) preview(t, n.m); };
+      const stepT = 15 / state.bpm;
+      btn('▲', 'חצי טון למעלה', edit(() => { n.m = Math.min(108, n.m + 1); }, true));
+      btn('▼', 'חצי טון למטה', edit(() => { n.m = Math.max(21, n.m - 1); }, true));
+      btn('◀', 'מוקדם יותר', edit(() => { n.t = Math.max(0, +(n.t - stepT).toFixed(3)); }));
+      btn('▶', 'מאוחר יותר', edit(() => { n.t = +(n.t + stepT).toFixed(3); }));
+      btn('קצר', 'קצר את התו', edit(() => { n.d = Math.max(0.05, +(n.d - stepT).toFixed(3)); }));
+      btn('ארוך', 'הארך את התו', edit(() => { n.d = +(n.d + stepT).toFixed(3); }));
+      btn('מחק', 'מחק תו', () => { t.notes = t.notes.filter((x) => x !== n); state.selNote = null; save(); renderLanes(); renderInspector(); });
+    }
+    box.append(tools);
+    if (usesReal(t)) {
+      box.append(el('p', {
+        className: 'hint',
+        textContent: 'מצב AI: ההקלטות ברצועה מומרות ל' + t.inst.label + ' ריאליסטי. רק "הזזת אוקטבה" משפיעה על הצליל הזה; שאר ההגדרות ועריכת התווים חלות על הסינתזה הרגילה.',
+      }));
+    }
+
     for (const [key, label, min, max, step] of PARAMS) {
       const out = el('output', { textContent: t.inst[key] });
       const input = el('input', { type: 'range', min, max, step, value: t.inst[key] });
       input.oninput = () => { t.inst[key] = +input.value; out.textContent = input.value; save(); };
-      input.onchange = () => preview(t);
+      input.onchange = () => { preview(t); if (key === 'octave') { renderLanes(); convertTrack(t); } };
       box.append(el('div', { className: 'param' }, el('span', { textContent: label }), out, input));
     }
 
@@ -616,7 +735,7 @@
     const test = el('button', { textContent: '♪ השמע דוגמה' });
     test.onclick = () => preview(t);
     const reset = el('button', { textContent: 'אפס לכלי המקורי' });
-    reset.onclick = () => { t.inst = Synth.clonePreset(t.preset); save(); renderInspector(); preview(t); };
+    reset.onclick = () => { t.inst = Synth.clonePreset(t.preset); save(); renderInspector(); renderLanes(); preview(t); convertTrack(t); };
     actions.append(test, reset);
     box.append(actions);
 
@@ -630,7 +749,7 @@
     box.append(q);
     box.append(el('p', {
       className: 'hint',
-      textContent: 'גרור תו כדי להזיז או לשנות גובה · לחיצה כפולה מוסיפה תו · Delete מוחק תו נבחר · החלפת כלי משנה את הצליל של כל מה שהוקלט ברצועה.',
+      textContent: 'לחיצה על תו בוחרת אותו · בעכבר: גרירה מזיזה ומשנה גובה, לחיצה כפולה מוסיפה תו, Delete מוחק · החלפת כלי משנה את הצליל של כל מה שהוקלט ברצועה.',
     }));
   }
 
@@ -655,7 +774,7 @@
     };
     $('#metro').onchange = (e) => { state.metro = e.target.checked; };
     $('#zoom').oninput = (e) => { state.pps = +e.target.value; renderLanes(); };
-    $('#ruler').addEventListener('mousedown', (e) => {
+    $('#ruler').addEventListener('click', (e) => {
       setPos((e.clientX - e.target.getBoundingClientRect().left) / state.pps);
     });
 
@@ -668,13 +787,13 @@
         const t = selTrack();
         if (t) t.notes = t.notes.filter((n) => n !== state.selNote);
         state.selNote = null;
-        save(); renderLanes();
+        save(); renderLanes(); renderInspector();
       }
     });
     window.addEventListener('resize', renderLanes);
     window.addEventListener('pagehide', saveNow);
   }
 
-  window.DAW = { state, play, stop, record, addAudio, exportWav, ensureAudio };
+  window.DAW = { state, clips, play, stop, record, addAudio, exportWav, ensureAudio, convertTrack };
   init();
 })();
