@@ -274,25 +274,34 @@
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
+      // Raw PCM capture: AudioWorklet where it can load, otherwise ScriptProcessor
+      // (a page opened straight from a file cannot load worklet modules).
       if (!workletReady) {
         const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
-        workletReady = ctx.audioWorklet.addModule(url);
+        workletReady = ctx.audioWorklet ? ctx.audioWorklet.addModule(url).then(() => true, () => false) : Promise.resolve(false);
       }
-      await workletReady;
+      const useWorklet = await workletReady;
       const src = ctx.createMediaStreamSource(stream);
-      const node = new AudioWorkletNode(ctx, 'rec');
+      const onBlock = (time, data) => {
+        if (!rec) return;
+        if (rec.firstT === null) rec.firstT = time;
+        rec.chunks.push(data);
+        let peak = 0;
+        for (const v of data) peak = Math.max(peak, Math.abs(v));
+        $('#meter-fill').style.width = Math.min(100, peak * 140) + '%';
+      };
+      let node;
+      if (useWorklet) {
+        node = new AudioWorkletNode(ctx, 'rec');
+        node.port.onmessage = (e) => onBlock(e.data.t, e.data.data);
+      } else {
+        node = ctx.createScriptProcessor(4096, 1, 1);
+        node.onaudioprocess = (e) => onBlock(e.playbackTime - 4096 / ctx.sampleRate, e.inputBuffer.getChannelData(0).slice());
+      }
       const sink = ctx.createGain();
       sink.gain.value = 0;
       src.connect(node).connect(sink).connect(ctx.destination);
       rec = { trackId: t.id, stream, src, node, sink, chunks: [], firstT: null, startPos: state.pos };
-      node.port.onmessage = (e) => {
-        if (!rec) return;
-        if (rec.firstT === null) rec.firstT = e.data.t;
-        rec.chunks.push(e.data.data);
-        let peak = 0;
-        for (const v of e.data.data) peak = Math.max(peak, Math.abs(v));
-        $('#meter-fill').style.width = Math.min(100, peak * 140) + '%';
-      };
       $('#btn-rec').classList.add('on');
       status('מקליט לרצועה "' + t.name + '" (' + t.inst.label + ')… לחץ ⏺ או רווח לסיום');
       play();
@@ -307,7 +316,7 @@
     rec = null;
     $('#btn-rec').classList.remove('on');
     $('#meter-fill').style.width = '0';
-    r.node.port.onmessage = null;
+    if (r.node.port) r.node.port.onmessage = null; else r.node.onaudioprocess = null;
     r.src.disconnect(); r.node.disconnect(); r.sink.disconnect();
     r.stream.getTracks().forEach((tr) => tr.stop());
     const total = r.chunks.reduce((a, c) => a + c.length, 0);
