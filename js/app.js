@@ -261,8 +261,13 @@
     registerProcessor('rec', Rec);`;
   let workletReady = null;
 
+  // Where the page may not use the microphone (some embedded views and apps),
+  // the record button opens the device's own recorder / file picker instead.
+  let micBlocked = false;
+
   async function record() {
     if (rec) return stop();
+    if (micBlocked) return $('#capture').click();
     const t = selTrack();
     if (!t) return status('בחר רצועה להקלטה', true);
     if (playing()) stop();
@@ -307,7 +312,10 @@
       play();
     } catch (e) {
       rec = null;
-      status('לא ניתן להקליט: ' + e.message, true);
+      if (/NotAllowed|NotFound|Security/.test(e.name) || !navigator.mediaDevices) {
+        micBlocked = true;
+        status('אין גישה למיקרופון כאן. לחץ ⏺ שוב כדי להקליט במקליט של המכשיר או לבחור קובץ. (אם אישרת עכשיו גישה, הדף ייטען מחדש וההקלטה תעבוד.)', true);
+      } else status('לא ניתן להקליט: ' + e.message, true);
     }
   }
 
@@ -391,6 +399,7 @@
     }
     const buf = await off.startRendering();
     const blob = wavBlob(buf);
+    if (hostDownloads) { await saveViaHost(buf, end); return blob; }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'zimzum.wav';
@@ -398,6 +407,41 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     status('הקובץ zimzum.wav יוצא (' + end.toFixed(1) + ' שניות)');
     return blob;
+  }
+
+  // Hosted pages (a Claude artifact) cannot start downloads themselves: the host saves the file,
+  // and it accepts mp3 rather than wav.
+  let hostDownloads = null, lame = null;
+  function loadLame() {
+    if (!lame) {
+      lame = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js';
+        s.onload = () => (window.lamejs ? resolve() : reject(new Error('lamejs')));
+        s.onerror = () => { lame = null; s.remove(); reject(new Error('טעינת מקודד ה-MP3 נכשלה')); };
+        document.head.append(s);
+      });
+    }
+    return lame;
+  }
+  async function saveViaHost(buf, end) {
+    try {
+      await loadLame();
+      const enc = new window.lamejs.Mp3Encoder(2, buf.sampleRate, 160);
+      const toInt = (f) => { const o = new Int16Array(f.length); for (let i = 0; i < f.length; i++) o[i] = Math.max(-1, Math.min(1, f[i])) * 32767; return o; };
+      const L = toInt(buf.getChannelData(0)), R = toInt(buf.getChannelData(1));
+      const parts = [];
+      for (let i = 0; i < L.length; i += 1152) {
+        const d = enc.encodeBuffer(L.subarray(i, i + 1152), R.subarray(i, i + 1152));
+        if (d.length) parts.push(new Uint8Array(d));
+      }
+      const tail = enc.flush();
+      if (tail.length) parts.push(new Uint8Array(tail));
+      await hostDownloads.save({ filename: 'zimzum.mp3', data: new Blob(parts) });
+      status('הקובץ zimzum.mp3 נשמר (' + end.toFixed(1) + ' שניות)');
+    } catch (e) {
+      status(e.code === 'declined' ? 'השמירה בוטלה' : 'לא ניתן לשמור את הקובץ כאן: ' + (e.message || e.code), true);
+    }
   }
 
   function wavBlob(buf) {
@@ -776,6 +820,13 @@
     $('#btn-add').onclick = addTrack;
     $('#btn-export').onclick = exportWav;
     $('#file').onchange = (e) => { importFile(e.target.files[0]); e.target.value = ''; };
+    $('#capture').onchange = (e) => { importFile(e.target.files[0]); e.target.value = ''; };
+    if (window.claude && window.claude.use) {
+      window.claude.use('downloads').then((d) => {
+        hostDownloads = d;
+        if (d) $('#btn-export').textContent = 'ייצוא MP3';
+      }, () => {});
+    }
     $('#bpm').onchange = (e) => {
       state.bpm = Math.min(240, Math.max(40, +e.target.value || 100));
       e.target.value = state.bpm;
