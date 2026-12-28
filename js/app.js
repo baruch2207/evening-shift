@@ -1,4 +1,4 @@
-// Evening Shift DAW: tracks, transport, microphone recording -> notes -> instrument sound.
+// Zimzum (זמזום) DAW: tracks, transport, microphone recording -> notes -> instrument sound.
 (function () {
   'use strict';
   const $ = (s) => document.querySelector(s);
@@ -393,10 +393,10 @@
     const blob = wavBlob(buf);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'evening-shift.wav';
+    a.download = 'zimzum.wav';
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    status('הקובץ evening-shift.wav יוצא (' + end.toFixed(1) + ' שניות)');
+    status('הקובץ zimzum.wav יוצא (' + end.toFixed(1) + ' שניות)');
     return blob;
   }
 
