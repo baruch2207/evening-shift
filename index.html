@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evening Shift DAW</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Evening Shift</h1>
+  <div class="transport" dir="ltr">
+    <button id="btn-rewind" title="לתחילה (Home)">⏮</button>
+    <button id="btn-play" title="נגן / עצור (רווח)">▶</button>
+    <button id="btn-stop" title="עצור">⏹</button>
+    <button id="btn-rec" title="הקלט לרצועה הנבחרת (R)">⏺</button>
+    <span id="time">00:00.0</span>
+    <div id="meter" title="עוצמת מיקרופון"><div id="meter-fill"></div></div>
+  </div>
+  <label>BPM <input id="bpm" type="number" min="40" max="240" value="100"></label>
+  <label class="check"><input id="metro" type="checkbox"> מטרונום</label>
+  <label>זום <input id="zoom" type="range" min="30" max="200" value="80"></label>
+  <span class="spacer"></span>
+  <button id="btn-add">+ רצועה</button>
+  <label class="btn">ייבוא אודיו<input id="file" type="file" accept="audio/*" hidden></label>
+  <button id="btn-export">ייצוא WAV</button>
+</header>
+
+<main>
+  <div id="scroller" dir="ltr">
+    <div id="content">
+      <div class="row ruler-row">
+        <div class="corner" dir="rtl">רצועות</div>
+        <canvas id="ruler"></canvas>
+      </div>
+      <div id="tracks"></div>
+      <div id="playhead"></div>
+    </div>
+  </div>
+  <aside id="inspector"></aside>
+</main>
+
+<footer id="status">בחר רצועה, לחץ ⏺ ושיר / זמזם / שרוק — ההקלטה תהפוך לתווים בצליל הכלי של הרצועה.</footer>
+
+<script src="js/pitch.js"></script>
+<script src="js/synth.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

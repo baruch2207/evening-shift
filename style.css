@@ -1,0 +1,84 @@
+:root {
+  --bg: #14161b; --panel: #1d2027; --panel2: #252933; --line: #333846;
+  --text: #e6e8ee; --dim: #9097a6; --accent: #5ec2b7; --rec: #ef5350;
+  --head-w: 250px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+  font: 14px/1.4 system-ui, "Segoe UI", Arial, sans-serif;
+}
+button, .btn, input, select { font: inherit; color: inherit; }
+button, .btn {
+  background: var(--panel2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 5px 10px; cursor: pointer; white-space: nowrap;
+}
+button:hover, .btn:hover { border-color: var(--accent); }
+button.on { background: var(--accent); color: #0d1a18; border-color: var(--accent); }
+input[type=number], input[type=text], select {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px;
+}
+input[type=range] { accent-color: var(--accent); }
+
+.top {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.top h1 { font-size: 16px; margin: 0; letter-spacing: .5px; color: var(--accent); }
+.top label { display: flex; align-items: center; gap: 6px; color: var(--dim); }
+.top #bpm { width: 62px; color: var(--text); }
+.top #zoom { width: 90px; }
+.spacer { flex: 1; }
+.transport { display: flex; align-items: center; gap: 6px; }
+.transport button { font-size: 16px; width: 38px; padding: 4px 0; }
+#btn-rec { color: var(--rec); }
+#btn-rec.on { background: var(--rec); color: #fff; border-color: var(--rec); animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .6; } }
+#time { font: 600 18px ui-monospace, Menlo, Consolas, monospace; min-width: 92px; text-align: center; }
+#meter { width: 70px; height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+#meter-fill { height: 100%; width: 0; background: var(--accent); }
+
+main { flex: 1; display: flex; min-height: 0; }
+#scroller { flex: 1; overflow: auto; min-width: 0; }
+#content { position: relative; min-height: 100%; }
+.row { display: flex; border-bottom: 1px solid var(--line); background: #181b21; }
+.row canvas { display: block; flex: none; }
+.ruler-row { position: sticky; top: 0; z-index: 4; background: var(--panel); }
+.corner, .head {
+  flex: 0 0 var(--head-w); position: sticky; left: 0; z-index: 3;
+  background: var(--panel); border-right: 1px solid var(--line);
+}
+.corner { padding: 4px 10px; color: var(--dim); font-size: 12px; }
+#ruler { cursor: pointer; }
+.head { padding: 6px 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; align-content: center; border-left: 4px solid transparent; }
+.row.selected .head { background: var(--panel2); }
+.head .line { min-width: 0; display: flex; gap: 5px; align-items: center; }
+.head .name { flex: 1; min-width: 0; font-weight: 600; }
+.head select { flex: 1; min-width: 0; }
+.head button { padding: 2px 7px; font-size: 12px; }
+.head .vol { flex: 1; min-width: 0; }
+.head button.mute.on { background: #e0a340; border-color: #e0a340; }
+.head button.solo.on { background: #6fa8ff; border-color: #6fa8ff; }
+.lane { cursor: crosshair; background: #181b21; }
+#playhead {
+  position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; opacity: .85;
+  pointer-events: none; z-index: 2; left: var(--head-w);
+}
+
+#inspector {
+  flex: 0 0 270px; background: var(--panel); border-right: 1px solid var(--line);
+  padding: 12px; overflow: auto;
+}
+#inspector h2 { font-size: 14px; margin: 0 0 10px; }
+#inspector h3 { font-size: 12px; color: var(--dim); margin: 14px 0 6px; font-weight: 500; }
+#inspector .param { display: grid; grid-template-columns: 1fr 44px; gap: 2px 6px; margin-bottom: 7px; font-size: 12px; }
+#inspector .param input { grid-column: 1 / -1; width: 100%; }
+#inspector .param output { color: var(--accent); text-align: left; direction: ltr; }
+#inspector .harm { display: flex; gap: 3px; direction: ltr; height: 80px; }
+#inspector .harm input { writing-mode: vertical-lr; direction: rtl; width: 100%; min-width: 0; }
+#inspector .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+#inspector .hint { color: var(--dim); font-size: 12px; margin-top: 12px; }
+
+#status { padding: 6px 14px; background: var(--panel); border-top: 1px solid var(--line); color: var(--dim); font-size: 13px; }
+#status.err { color: var(--rec); }
